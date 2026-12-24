@@ -1,4 +1,7 @@
 import hashlib
+import jwt
+from datetime import datetime, timedelta, timezone
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi import HTTPException
 from fastapi import FastAPI, Depends
 from sqlalchemy import create_engine, Column, Integer, String, Float
@@ -9,7 +12,21 @@ class CartCreate(BaseModel):
     product_id:int
     quantity:int=1
 
-app = FastAPI(title="Ecommerce Mini Project")
+app = FastAPI(title="E-commerce Backend API ")
+SECRET_KEY = "my-secret-key-123"
+ALGORITHM = "HS256"
+security = HTTPBearer()
+
+def create_token(user_id: int):
+    payload = {"user_id": user_id, "exp": datetime.now(timezone.utc) + timedelta(hours=24)}
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    try:
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+        return payload["user_id"]
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 # 1. Database Connect
 DATABASE_URL = "sqlite:///./ecommerce.db"
@@ -114,12 +131,13 @@ def login(user: UserLogin, db: Session = Depends(get_db)):
     db_user = db.query(User).filter(User.email == user.email).first()
     if not db_user or db_user.password != hash_password(user.password):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    return {"message": "Login Done", "user_id": db_user.id, "name": db_user.name, "email": db_user.email}
+    token = create_token(db_user.id)
+    return {"message": "Login Done", "access_token": token, "token_type": "bearer", "user_id": db_user.id, "name": db_user.name, "email": db_user.email}
 # Add to Cart
 @app.post("/cart")
-def add_to_cart(cart: CartCreate, db: Session = Depends(get_db)):
+def add_to_cart(cart: CartCreate, db: Session = Depends(get_db), current_user_id: int = Depends(get_current_user)):
     new_item = Cart(
-        user_id=cart.user_id,
+        user_id=current_user_id,
         product_id=cart.product_id,
         quantity=cart.quantity
     )
@@ -129,7 +147,7 @@ def add_to_cart(cart: CartCreate, db: Session = Depends(get_db)):
     return new_item
 
 # View Cart
-@app.get("/cart/{user_id}")
-def view_cart(user_id: int, db: Session = Depends(get_db)):
-    items = db.query(Cart).filter(Cart.user_id == user_id).all()
+@app.get("/cart")
+def view_cart(db: Session = Depends(get_db), current_user_id: int = Depends(get_current_user)):
+    items = db.query(Cart).filter(Cart.user_id == current_user_id).all()
     return items
