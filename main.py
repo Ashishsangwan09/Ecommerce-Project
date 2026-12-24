@@ -1,3 +1,5 @@
+import hashlib
+from fastapi import HTTPException
 from fastapi import FastAPI, Depends
 from sqlalchemy import create_engine, Column, Integer, String, Float
 from sqlalchemy.orm import sessionmaker, Session, declarative_base
@@ -29,6 +31,14 @@ class Cart(Base):
     user_id = Column(Integer)
     product_id = Column(Integer)
     quantity = Column(Integer, default=1)
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String)
+    email = Column(String, unique=True, index=True)
+    password = Column(String)
+
 
 Base.metadata.create_all(bind=engine)
 
@@ -43,6 +53,16 @@ class ProductCreate(BaseModel):
     name: str
     price: float
     category: str
+
+
+class UserCreate(BaseModel):
+    name: str
+    email: str
+    password: str
+
+class UserLogin(BaseModel):
+    email: str
+    password: str
 
 @app.get("/home")
 def home():
@@ -75,17 +95,30 @@ def delete_product(product_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"message": "Deleted"}
 
+def hash_password(password: str):
+    return hashlib.sha256(password.encode()).hexdigest()
+
 @app.post("/signup")
-def signup():
-    return {"message": "Signup Done"}
+def signup(user: UserCreate, db: Session = Depends(get_db)):
+    existing = db.query(User).filter(User.email == user.email).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    new_user = User(name=user.name, email=user.email, password=hash_password(user.password))
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    return {"message": "Signup Done", "user_id": new_user.id, "name": new_user.name, "email": new_user.email}
 
 @app.post("/login")
-def login():
-    return {"message": "Login Done"}
+def login(user: UserLogin, db: Session = Depends(get_db)):
+    db_user = db.query(User).filter(User.email == user.email).first()
+    if not db_user or db_user.password != hash_password(user.password):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    return {"message": "Login Done", "user_id": db_user.id, "name": db_user.name, "email": db_user.email}
 # Add to Cart
 @app.post("/cart")
 def add_to_cart(cart: CartCreate, db: Session = Depends(get_db)):
-    new_item = models.Cart(
+    new_item = Cart(
         user_id=cart.user_id,
         product_id=cart.product_id,
         quantity=cart.quantity
@@ -98,5 +131,5 @@ def add_to_cart(cart: CartCreate, db: Session = Depends(get_db)):
 # View Cart
 @app.get("/cart/{user_id}")
 def view_cart(user_id: int, db: Session = Depends(get_db)):
-    items = db.query(models.Cart).filter(models.Cart.user_id == user_id).all()
+    items = db.query(Cart).filter(Cart.user_id == user_id).all()
     return items
